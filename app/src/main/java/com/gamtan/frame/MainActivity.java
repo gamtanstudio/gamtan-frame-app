@@ -562,12 +562,22 @@ public class MainActivity extends Activity {
 
         HttpsURLConnection c = null;
         try {
-            URL u = new URL(url);
+            // 사진함은 잠겨 있음: 사진은 액자 번호(토큰)를 확인하는 서버 함수(frame-photo)를 거쳐서만 받음
+            String fetchUrl = url;
+            boolean photo = url.contains("/storage/v1/object/public/frame-photos/");
+            if (photo) {
+                String path = url.substring(url.indexOf("/frame-photos/") + "/frame-photos/".length());
+                int q = path.indexOf('?');
+                if (q >= 0) path = path.substring(0, q);
+                fetchUrl = SB_URL + "/functions/v1/frame-photo?path=" + java.net.URLEncoder.encode(path, "UTF-8");
+            }
+            URL u = new URL(fetchUrl);
             c = (HttpsURLConnection) u.openConnection();
             c.setSSLSocketFactory(SslKit.factory(getApplicationContext()));
             c.setConnectTimeout(15000);
             c.setReadTimeout(20000);
             c.setRequestMethod("GET");
+            if (photo) c.setRequestProperty("x-frame-token", prefs.getString("token", ""));
             c.setInstanceFollowRedirects(true);
             int code = c.getResponseCode();
             String ct = c.getContentType();
