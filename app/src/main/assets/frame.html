@@ -533,6 +533,7 @@ function subjectRange(img, horiz){
 }
 
 function planFor(url, ir, pr, cb){
+  var cb0 = cb; cb = function(p){ p.ir = ir; cb0(p); };
   var f = Math.min(ir, pr) / Math.max(ir, pr);
   if(!(ir > 0) || !(pr > 0) || f >= 0.8){ cb({ fit:"cover", pos:"50% 50%" }); return; }
   if((ir < 1) !== (pr < 1) || f < 0.6){ cb({ fit:"contain", band:false }); return; }
@@ -566,9 +567,26 @@ function planFor(url, ir, pr, cb){
   a.src = url;
 }
 
+/* 꽉 채우기는 object-position 대신 크기·위치를 직접 계산해서 놓음
+   (옛 안드로이드 웹뷰에서 디졸브 중 까만 화면이 나오는 것 방지) */
 function applyPlan(im, pane, plan){
-  im.style.objectFit = plan.fit;
-  im.style.objectPosition = plan.pos || "50% 50%";
+  var st = im.style, ir = plan.ir || FIT[plan.u] || 0;
+  if(plan.fit === "cover" && ir > 0){
+    var w = pane.clientWidth || window.innerWidth, h = pane.clientHeight || window.innerHeight;
+    var pp = (plan.pos || "50% 50%").split(" ");
+    var px = parseFloat(pp[0]) / 100, py = parseFloat(pp[1]) / 100;
+    if(!(px >= 0)) px = 0.5; if(!(py >= 0)) py = 0.5;
+    var iw, ih;
+    if(ir > w / h){ ih = h; iw = h * ir; } else { iw = w; ih = w / ir; }
+    st.objectFit = "fill";
+    st.right = "auto"; st.bottom = "auto";
+    st.width = Math.ceil(iw) + "px"; st.height = Math.ceil(ih) + "px";
+    st.left = Math.round(-(iw - w) * px) + "px"; st.top = Math.round(-(ih - h) * py) + "px";
+  }else{
+    st.right = ""; st.bottom = ""; st.width = ""; st.height = ""; st.left = ""; st.top = "";
+    st.objectFit = plan.fit;
+    st.objectPosition = plan.pos || "50% 50%";
+  }
   var bg = pane.querySelector(".bg");
   if(plan.band){ if(bg) bg.style.display = "none"; pane.style.background = BAND; }
   else { if(bg) bg.style.display = ""; pane.style.background = ""; }
@@ -596,6 +614,14 @@ useA = !useA;
 
 var panes = incoming.querySelector(".panes");
 panes.innerHTML = "";
+var pending = 0, went = false;
+var go = function(){
+  if(went) return; went = true;
+  incoming.className = "slot on";
+  outgoing.className = "slot";
+};
+var ready = function(){ pending--; if(pending <= 0) go(); };
+setTimeout(go, 4000);
 for(var g = 0; g < group.length; g++){
   var p = group[g];
   var pane = document.createElement("div"); pane.className = "pane";
@@ -607,19 +633,18 @@ for(var g = 0; g < group.length; g++){
   /* 사진 방향이 화면과 같으면(세로 사진↔세로 액자) 꽉 채움 — 양옆만 조금 잘림.
      방향이 다르면(가로 사진↔세로 액자) 통째로 + 흐린 유리 배경.
      비율을 미리 알고 정한 뒤 보여 줌(보였다가 확대되며 튀는 것 방지) */
+  /* 새 사진이 다 준비된 뒤에 디졸브 시작 (준비 전엔 지금 사진 그대로) */
+  pending++;
   if(FIT[p.url] && PLAN[p.url]){
     applyPlan(im, pane, PLAN[p.url]);
+    im.onload = ready; im.onerror = ready;
   }else{
-    im.style.opacity = "0";
     (function(im, pane, url){
-      var shown = false;
-      var show = function(){ if(!shown){ shown = true; im.style.opacity = "1"; } };
       im.onload = function(){
         FIT[url] = im.naturalWidth / im.naturalHeight;
-        fitPhoto(im, pane, url, show);
-        setTimeout(show, 3000);
+        fitPhoto(im, pane, url, ready);
       };
-      im.onerror = show;
+      im.onerror = ready;
     })(im, pane, p.url);
   }
   im.src = p.url;
@@ -636,9 +661,6 @@ for(var g = 0; g < group.length; g++){
     pre.src = u;
   }
 })();
-
-incoming.className = "slot on";
-outgoing.className = "slot";
 
 var memY = (group[0] ? memYears(group[0].taken_at) : 0);
 if(memY > 0){
