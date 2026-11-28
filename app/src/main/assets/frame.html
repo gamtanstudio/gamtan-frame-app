@@ -458,6 +458,52 @@ for(var k = 0; k < ordered.length; k++){ slides.push([ordered[k]]); }
 var PLAN = {};
 var BAND = "#EEEAE3";
 
+/* 윤곽(사람·물건의 선)이 몰린 곳을 찾아, 화면 폭만큼 잘랐을 때 거의 다(95%) 들어가고
+   잘려 나가는 쪽에 뚜렷한 윤곽이 없으면 그 위치(0~1)를 돌려줌. 아니면 null. */
+function edgeWindow(img, horiz, v){
+  try{
+    var w = img.naturalWidth, h = img.naturalHeight;
+    if(!w || !h) return null;
+    var n = 160;
+    var cw = horiz ? n : Math.max(8, Math.round(n * w / h));
+    var ch = horiz ? Math.max(8, Math.round(n * h / w)) : n;
+    var c = document.createElement("canvas"); c.width = cw; c.height = ch;
+    var x = c.getContext("2d"); x.drawImage(img, 0, 0, cw, ch);
+    var d = x.getImageData(0, 0, cw, ch).data;
+    var Lm = new Array(cw * ch);
+    for(var p = 0; p < cw * ch; p++){ Lm[p] = d[p*4] * 0.299 + d[p*4+1] * 0.587 + d[p*4+2] * 0.114; }
+    var L = horiz ? cw : ch, M = horiz ? ch : cw;
+    var m0 = Math.floor(M * (horiz ? 0.05 : 0.03)), m1 = Math.floor(M * (horiz ? 0.9 : 0.97));
+    var e = [], tot = 0, mx = 0;
+    for(var i = 0; i < L; i++){
+      var cnt = 0;
+      if(i < L - 1){
+        for(var j = m0; j < Math.min(m1, M - 1); j++){
+          var xx = horiz ? i : j, yy = horiz ? j : i;
+          var k = yy * cw + xx;
+          var g = Math.max(Math.abs(Lm[k + 1] - Lm[k]), Math.abs(Lm[k + cw] - Lm[k]));
+          if(g > 18) cnt++;
+        }
+      }
+      e.push(cnt); tot += cnt; if(cnt > mx) mx = cnt;
+    }
+    if(tot < L) return 0.5;                 /* 거의 민무늬 → 가운데 */
+    var W = Math.round(v * L);
+    var cs = [0]; for(i = 0; i < L; i++) cs.push(cs[i] + e[i]);
+    var best = 0, bs = -1;
+    for(var s = 0; s + W <= L; s++){
+      var sc = cs[s + W] - cs[s] - Math.abs(s + W / 2 - L / 2) * 0.001;
+      if(sc > bs){ bs = sc; best = s; }
+    }
+    var cap = (cs[best + W] - cs[best]) / tot, lost = 0;
+    for(i = 0; i < L; i++){ if((i < best || i >= best + W) && e[i] > lost) lost = e[i]; }
+    if(cap >= 0.95 && lost <= mx * 0.35){
+      return (L - W) > 0 ? best / (L - W) : 0.5;
+    }
+    return null;
+  }catch(err){ return null; }
+}
+
 function subjectRange(img, horiz){
   try{
     var w = img.naturalWidth, h = img.naturalHeight;
@@ -496,6 +542,12 @@ function planFor(url, ir, pr, cb){
   a.crossOrigin = "anonymous";
   a.onload = function(){
     var plan = { fit:"contain", band:true };
+    var ew = edgeWindow(a, horiz, v);
+    if(ew !== null){
+      var ep = ew * 100;
+      plan = { fit:"cover", pos: horiz ? (ep.toFixed(1) + "% 50%") : ("50% " + ep.toFixed(1) + "%") };
+      cb(plan); return;
+    }
     var r = subjectRange(a, horiz);
     if(r){
       var lo = Math.max(0, r[0] - 0.03), hi = Math.min(1, r[1] + 0.03);
