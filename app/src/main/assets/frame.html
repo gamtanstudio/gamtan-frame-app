@@ -345,6 +345,8 @@ conf.message = d.message || "";
 conf.sleep_from = d.sleep_from;
 conf.sleep_to = d.sleep_to;
 conf.screen_off = !!d.screen_off;
+conf.screen_manual = d.screen_manual || null;
+conf.screen_manual_at = d.screen_manual_at ? Date.parse(d.screen_manual_at) : null;
 conf.play_order = d.play_order || "shuffle";
 try{ applyScreen(); }catch(e){}
 
@@ -532,38 +534,60 @@ function subjectRange(img, horiz){
   }catch(e){ return null; }
 }
 
+/* 사진 끝 색 재기: 띠가 생기는 쪽(위·아래 또는 양옆) 끝 줄의 평균 색.
+   알록달록하거나 들쭉날쭉하면 매트 색 쪽으로 눌러서 튀지 않게 */
+function edgeColors(img, horiz){
+  try{
+    var w = img.naturalWidth, h = img.naturalHeight;
+    if(!w || !h) return null;
+    var cw = 64, ch = Math.max(8, Math.round(64 * h / w));
+    var c = document.createElement("canvas"); c.width = cw; c.height = ch;
+    var x = c.getContext("2d"); x.drawImage(img, 0, 0, cw, ch);
+    var d = x.getImageData(0, 0, cw, ch).data;
+    var depth = Math.max(1, Math.round((horiz ? ch : cw) * 0.02));
+    var pick = function(first){
+      var r = 0, g = 0, b = 0, n = 0, vals = [];
+      for(var k = 0; k < depth; k++){
+        var line = first ? k : ((horiz ? ch : cw) - 1 - k);
+        var len = horiz ? cw : ch;
+        for(var i = 0; i < len; i++){
+          var px = horiz ? i : line, py = horiz ? line : i;
+          var o = (py * cw + px) * 4;
+          r += d[o]; g += d[o+1]; b += d[o+2]; n++;
+          vals.push(d[o] + d[o+1] + d[o+2]);
+        }
+      }
+      r /= n; g /= n; b /= n;
+      var m = (r + g + b), sd = 0;
+      for(var j = 0; j < vals.length; j++){ var q = vals[j] - m; sd += q * q; }
+      sd = Math.sqrt(sd / vals.length) / 3;
+      var sat = Math.max(r, g, b) - Math.min(r, g, b);
+      var mix = Math.min(0.7, sd / 60 + (sat > 60 ? 0.3 : 0));
+      var M = [238, 234, 227];
+      r = r * (1 - mix) + M[0] * mix; g = g * (1 - mix) + M[1] * mix; b = b * (1 - mix) + M[2] * mix;
+      return "rgb(" + Math.round(r) + "," + Math.round(g) + "," + Math.round(b) + ")";
+    };
+    return [pick(true), pick(false)];
+  }catch(e){ return null; }
+}
+
+/* 사진 맞춤 (2026-11-29 정함)
+   - 화면과 비율이 비슷한 사진(2:3 등): 가운데 기준으로 꽉 채움
+   - 같은 방향인데 비율 차이가 큰 사진(4:5 등): 자르지 않고 통째로, 띠는 사진 끝 색을 따서 칠함
+   - 방향이 다른 사진(가로 사진): 통째로 + 흐린 유리 배경 */
 function planFor(url, ir, pr, cb){
   var cb0 = cb; cb = function(p){ p.ir = ir; cb0(p); };
   var f = Math.min(ir, pr) / Math.max(ir, pr);
   if(!(ir > 0) || !(pr > 0) || f >= 0.8){ cb({ fit:"cover", pos:"50% 50%" }); return; }
   if((ir < 1) !== (pr < 1) || f < 0.6){ cb({ fit:"contain", band:false }); return; }
   var horiz = ir > pr;
-  var v = horiz ? pr / ir : ir / pr;   /* 화면에 보이는 비율 */
   var a = new Image();
   a.crossOrigin = "anonymous";
   a.onload = function(){
-    var plan = { fit:"contain", band:true };
-    var ew = edgeWindow(a, horiz, v);
-    if(ew !== null){
-      var ep = ew * 100;
-      plan = { fit:"cover", pos: horiz ? (ep.toFixed(1) + "% 50%") : ("50% " + ep.toFixed(1) + "%") };
-      cb(plan); return;
-    }
-    var r = subjectRange(a, horiz);
-    if(r){
-      var lo = Math.max(0, r[0] - 0.03), hi = Math.min(1, r[1] + 0.03);
-      if(hi - lo <= v){
-        var st = (lo + hi) / 2 - v / 2;
-        st = Math.min(Math.max(st, 0), 1 - v);
-        if(st > lo) st = lo;
-        if(st + v < hi) st = hi - v;
-        var pct = (1 - v) > 0 ? (st / (1 - v) * 100) : 50;
-        plan = { fit:"cover", pos: horiz ? (pct.toFixed(1) + "% 50%") : ("50% " + pct.toFixed(1) + "%") };
-      }
-    }
-    cb(plan);
+    var cs = edgeColors(a, horiz);
+    cb({ fit:"contain", band:true, horiz:horiz, c1: cs ? cs[0] : BAND, c2: cs ? cs[1] : BAND });
   };
-  a.onerror = function(){ cb({ fit:"contain", band:true }); };
+  a.onerror = function(){ cb({ fit:"contain", band:true, horiz:horiz, c1:BAND, c2:BAND }); };
   a.src = url;
 }
 
@@ -588,7 +612,11 @@ function applyPlan(im, pane, plan){
     st.objectPosition = plan.pos || "50% 50%";
   }
   var bg = pane.querySelector(".bg");
-  if(plan.band){ if(bg) bg.style.display = "none"; pane.style.background = BAND; }
+  if(plan.band){
+    if(bg) bg.style.display = "none";
+    var c1 = plan.c1 || BAND, c2 = plan.c2 || BAND;
+    pane.style.background = "linear-gradient(" + (plan.horiz === false ? "to right" : "to bottom") + "," + c1 + " 0%," + c1 + " 50%," + c2 + " 50%," + c2 + " 100%)";
+  }
   else { if(bg) bg.style.display = ""; pane.style.background = ""; }
 }
 
@@ -605,7 +633,7 @@ function fitPhoto(im, pane, url, done){
 
 /* ---------- 넘기기 ---------- */
 function next(){
-if(!slides.length || isNight()) return;
+if(!slides.length || isDark()) return;
 idx = (idx + 1) % slides.length;
 var group = slides[idx];
 var incoming = useA ? slotA : slotB;
@@ -705,10 +733,35 @@ function toMin(t){
 var p = String(t).split(":");
 return (+p[0]) * 60 + (+p[1] || 0);
 }
+/* 수동 켜기/끄기는 다음 자동 시간(꺼짐·켜짐)이 올 때까지만, 그다음은 다시 시간표대로 */
+function nextBoundary(t0, a, b){
+var K = 9 * 3600000, day = 86400000;
+var start = Math.floor((t0 + K) / day) * day - K;
+var best = Infinity;
+for(var i = 0; i < 3; i++){
+  var ta = start + i * day + a * 60000, tb = start + i * day + b * 60000;
+  if(ta > t0 && ta < best) best = ta;
+  if(tb > t0 && tb < best) best = tb;
+}
+return best;
+}
+function manualState(){
+if(!conf.screen_manual || !conf.screen_manual_at) return null;
+if(!conf.sleep_from || !conf.sleep_to) return conf.screen_manual;
+var a = toMin(conf.sleep_from), b = toMin(conf.sleep_to);
+if(a === b) return conf.screen_manual;
+return Date.now() < nextBoundary(conf.screen_manual_at, a, b) ? conf.screen_manual : null;
+}
+function isDark(){
+var m = manualState();
+if(m) return m === "off";
+if(!conf.screen_manual && conf.screen_off) return true;
+return isNight();
+}
 /* 화면 끄기: 검은 덮개 + (새 앱이면) 화면 불빛(백라이트)까지 끔 */
 var lastOff = null;
 function applyScreen(){
-var on = isNight() || conf.screen_off;
+var on = isDark();
 if(on){ night.className = "on"; clearInterval(timer); timer = null; }
 else{ night.className = ""; if(!timer && slides.length > 1) restart(); }
 if(on !== lastOff){
