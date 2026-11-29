@@ -579,7 +579,8 @@ function planFor(url, ir, pr, cb){
   var cb0 = cb; cb = function(p){ p.ir = ir; cb0(p); };
   var f = Math.min(ir, pr) / Math.max(ir, pr);
   if(!(ir > 0) || !(pr > 0) || f >= 0.8){ cb({ fit:"cover", pos:"50% 50%" }); return; }
-  if((ir < 1) !== (pr < 1) || f < 0.6){ cb({ fit:"contain", band:false }); return; }
+  /* 2026-11-29 다시 정함: 비율이 다른 사진은 모두 예전처럼 통째로 + 흐린 유리 배경 */
+  cb({ fit:"contain", band:false }); return;
   var horiz = ir > pr;
   var a = new Image();
   a.crossOrigin = "anonymous";
